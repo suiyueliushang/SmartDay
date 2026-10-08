@@ -368,12 +368,22 @@ export const useStore = create<DataState>()((set, get) => {
     },
     async deleteCategory(id) {
       const { categories } = get();
-      const def = categories.find((c) => c.isDefault) ?? categories[0];
-      if (!def || def.id === id) return;
+      // 至少要保留一个分类，否则无法承载事件
+      if (categories.length <= 1) return;
+      const target = categories.find((c) => c.id === id);
+      if (!target) return;
       pushUndo();
+      // 剩余分类：优先沿用原默认分类；若删掉的正是默认分类，则把剩余第一个提升为默认
+      const rest = categories.filter((c) => c.id !== id);
+      let def = rest.find((c) => c.isDefault);
+      if (!def) {
+        def = withStamp({ ...rest[0], isDefault: true });
+        await single("categories", def);
+      }
+      // 原有的日历安排（事件）统一归到默认分类
       set({
-        categories: categories.filter((c) => c.id !== id),
-        events: get().events.map((e) => (e.categoryId === id ? withStamp({ ...e, categoryId: def.id }) : e)),
+        categories: rest.map((c) => (c.id === def!.id ? def! : c)),
+        events: get().events.map((e) => (e.categoryId === id ? withStamp({ ...e, categoryId: def!.id }) : e)),
       });
       await remove("categories", id);
       await persist("events", get().events);

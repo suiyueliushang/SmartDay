@@ -205,7 +205,15 @@ function CalendarSettingsModal(props: { open: boolean; onClose: () => void }) {
         <div className="cal-set-title">我的日历</div>
         {categories.map((cat) => (
           <div key={cat.id} className="cal-set-cat">
-            <span className="cal-set-dot" style={{ background: cat.color }} />
+            {/* 点击色块即可修改该分类的颜色 */}
+            <input
+              type="color"
+              className="cal-set-dot"
+              value={cat.color}
+              onChange={(e) => void updateCategory(cat.id, { color: e.target.value })}
+              title="点击修改颜色"
+              style={{ padding: 0, border: "none", background: "transparent", cursor: "pointer" }}
+            />
             <span className="cal-set-cat-name">{cat.name}</span>
             <span className="cal-set-count">{counts[cat.id] ?? 0}</span>
             <button
@@ -223,9 +231,9 @@ function CalendarSettingsModal(props: { open: boolean; onClose: () => void }) {
             />
             <button
               className="icon-btn"
-              onClick={() => { if (window.confirm("删除分类「" + cat.name + "」？")) void deleteCategory(cat.id); }}
-              disabled={categories.length <= 1 && cat.isDefault}
-              title="删除分类"
+              onClick={() => { if (window.confirm("删除分类「" + cat.name + "」？原有日程将统一归到默认分类。")) void deleteCategory(cat.id); }}
+              disabled={categories.length <= 1}
+              title={categories.length <= 1 ? "至少保留一个分类" : "删除分类"}
             >🗑️</button>
           </div>
         ))}

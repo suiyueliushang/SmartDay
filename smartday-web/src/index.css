@@ -151,7 +151,7 @@ body.nav-resizing * { cursor: col-resize !important; }
 
 /* ============ 通用组件 ============ */
 .btn {
-  display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 14px; border-radius: 8px;
   border: 1px solid var(--border-strong); background: var(--bg-elev); color: var(--text);
   font-size: 13px; transition: all var(--transition); white-space: nowrap;
 }
@@ -698,6 +698,17 @@ body.nav-resizing * { cursor: col-resize !important; }
   font-size: 13.5px;
 }
 .cal-set-dot { width: 11px; height: 11px; border-radius: 3px; flex-shrink: 0; }
+/* 色块做成可点击的取色器：去掉原生外观，只保留一块圆角颜色 */
+input.cal-set-dot[type="color"] {
+  width: 16px; height: 16px; border: 1px solid var(--border-strong); border-radius: 4px;
+  padding: 0; cursor: pointer; overflow: hidden;
+}
+input.cal-set-dot[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+input.cal-set-dot[type="color"]::-webkit-color-swatch { border: none; border-radius: 3px; }
+/* 通用：列表内联的「点击改色」小块 */
+.color-dot-input { border: 1px solid var(--border-strong) !important; border-radius: 4px !important; padding: 0 !important; overflow: hidden; cursor: pointer; }
+.color-dot-input::-webkit-color-swatch-wrapper { padding: 0; }
+.color-dot-input::-webkit-color-swatch { border: none; border-radius: 3px; }
 .cal-set-cat-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-set-count { font-size: 11.5px; color: var(--text-muted); min-width: 18px; text-align: right; }
 .cal-set-cat input[type="checkbox"] { width: 18px; height: 18px; flex-shrink: 0; }

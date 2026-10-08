@@ -140,7 +140,15 @@ export function CalendarPage() {
         <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 14 }}>
           {categories.map((c) => (
             <div key={c.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 8px", borderRadius: 8, background: "var(--bg)" }}>
-              <span style={{ width: 12, height: 12, borderRadius: 3, background: c.color }} />
+              {/* 点击色块即可修改该分类的颜色 */}
+              <input
+                type="color"
+                className="color-dot-input"
+                value={c.color}
+                onChange={(e) => void updateCategory(c.id, { color: e.target.value })}
+                title="点击修改颜色"
+                style={{ width: 20, height: 20, background: "transparent", flexShrink: 0 }}
+              />
               <span style={{ flex: 1, fontWeight: c.isDefault ? 650 : 400, display: "flex", alignItems: "center", gap: 5 }}>
                 {c.isDefault && <span title="默认分类（新建事件默认归到这里）" style={{ color: "var(--accent)" }}>★</span>}
                 {c.name}
@@ -154,7 +162,14 @@ export function CalendarPage() {
               >
                 {c.isDefault ? "取消默认" : "设为默认"}
               </button>
-              <button className="icon-btn" onClick={() => void deleteCategory(c.id)} disabled={categories.length <= 1 && c.isDefault}>🗑️</button>
+              <button
+                className="icon-btn"
+                onClick={() => {
+                  if (window.confirm("删除分类「" + c.name + "」？原有日程将统一归到默认分类。")) void deleteCategory(c.id);
+                }}
+                disabled={categories.length <= 1}
+                title={categories.length <= 1 ? "至少保留一个分类" : "删除分类"}
+              >🗑️</button>
             </div>
           ))}
         </div>
