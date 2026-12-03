@@ -392,6 +392,9 @@ body.nav-resizing * { cursor: col-resize !important; }
 }
 .week-event:hover { filter: brightness(1.08); z-index: 6; }
 .week-event .ev-time { font-size: 10px; opacity: 0.85; }
+/* 跨天事件的片段：与前一天/后一天相接的那一侧削平，视觉上仍是同一块 */
+.week-event.cont-start { border-top-left-radius: 0; border-top-right-radius: 0; }
+.week-event.cont-end { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 
 /* 年视图 */
 .year-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }

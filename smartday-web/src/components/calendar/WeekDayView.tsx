@@ -2,11 +2,11 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useStore } from "@/store/store";
 import { useUiStore } from "@/store/uiStore";
-import { useCalendarRange, eventColor } from "./calendarData";
+import { useCalendarRange, eventColor, segmentEventsByDay, EventSegment } from "./calendarData";
 import { Menu, useContextMenu } from "../common";
 import {
   parseDate, startOfWeek, fmtDate, addDays, parseDateTime, fmtDateTime, todayStr,
-  timeToMinutes, fmtTime, WEEKDAY_SHORT,
+  fmtTime, WEEKDAY_SHORT,
 } from "@/lib/date";
 import { CalendarEvent, Task } from "@/types";
 
@@ -37,16 +37,9 @@ export function WeekDayView(props: { date: string; isDay: boolean }) {
   const [workStart, workEnd] = settings.calendar.workHours;
   const totalHours = 24;
 
-  const dayEvents = useMemo(() => {
-    const m = new Map<string, CalendarEvent[]>();
-    for (const d of days) m.set(fmtDate(d), []);
-    for (const ev of expanded) {
-      const ds = fmtDate(parseDateTime(ev.start));
-      if (m.has(ds)) m.get(ds)!.push(ev);
-    }
-    for (const v of m.values()) v.sort((a, b) => a.start.localeCompare(b.start));
-    return m;
-  }, [expanded, days]);
+  // 跨天事件按天切段：每个时间列只画「属于自己那一天」的那一段
+  // （例：12-06 17:25 → 12-07 09:00 会得到 12-06 17:25~24:00 与 12-07 00:00~09:00 两段）
+  const dayEvents = useMemo(() => segmentEventsByDay(expanded, days), [expanded, days]);
 
   const dayTasks = useMemo(() => {
     const m = new Map<string, Task[]>();
@@ -256,31 +249,43 @@ export function WeekDayView(props: { date: string; isDay: boolean }) {
                 <div key={i} style={{ position: "absolute", left: 0, right: 0, top: i * HOUR_H, borderTop: "1px solid var(--border)", pointerEvents: "none" }} />
               ))}
 
-              {layoutEvents((dayEvents.get(ds) ?? []).filter((e) => !e.allDay), HOUR_H).map((it) => (
-                <div
-                  key={it.ev.id}
-                  className="week-event"
-                  style={{
-                    top: it.top, height: it.height, left: it.left, width: it.width,
-                    background: eventColor(it.ev, categories),
-                  }}
-                  draggable
-                  onDragStart={(e) => onDragStartEv(e, it.ev)}
-                  onClick={(e) => { e.stopPropagation(); openEvent(it.ev); }}
-                  onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setCtxEvent(it.ev); openMenu(e); }}
-                  title={it.ev.title}
-                >
-                  <div style={{ overflow: "hidden" }}>
-                    <span className="ev-time">{fmtTime(parseDateTime(it.ev.start))}</span>
-                    {it.height > 40 && <span> {it.ev.title}</span>}
-                  </div>
-                  {it.ev.location && it.height > 55 && <div style={{ fontSize: 10, opacity: 0.8, overflow: "hidden", whiteSpace: "nowrap" }}>{it.ev.location}</div>}
+              {layoutEvents((dayEvents.get(ds) ?? []).filter((e) => !e.allDay), HOUR_H).map((it) => {
+                const seg = it.ev as Partial<EventSegment>;
+                const contStart = !!seg.contStart;
+                const contEnd = !!seg.contEnd;
+                return (
                   <div
-                    onMouseDown={(e) => onResizeStart(e, it.ev)}
-                    style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 6, cursor: "ns-resize", background: "rgba(255,255,255,0.25)" }}
-                  />
-                </div>
-              ))}
+                    key={it.ev.id}
+                    className={
+                      "week-event" + (contStart ? " cont-start" : "") + (contEnd ? " cont-end" : "")
+                    }
+                    style={{
+                      top: it.top, height: it.height, left: it.left, width: it.width,
+                      background: eventColor(it.ev, categories),
+                    }}
+                    draggable
+                    onDragStart={(e) => onDragStartEv(e, it.ev)}
+                    onClick={(e) => { e.stopPropagation(); openEvent(it.ev); }}
+                    onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setCtxEvent(it.ev); openMenu(e); }}
+                    title={it.ev.title}
+                  >
+                    <div style={{ overflow: "hidden" }}>
+                      {contStart
+                        ? <span className="ev-time">↳</span>
+                        : <span className="ev-time">{fmtTime(parseDateTime(it.ev.start))}</span>}
+                      {it.height > 40 && <span> {it.ev.title}</span>}
+                    </div>
+                    {it.ev.location && it.height > 55 && <div style={{ fontSize: 10, opacity: 0.8, overflow: "hidden", whiteSpace: "nowrap" }}>{it.ev.location}</div>}
+                    {/* 只有包含「真实结束时间」的那一段才允许拖拽调整时长 */}
+                    {!contEnd && (
+                      <div
+                        onMouseDown={(e) => onResizeStart(e, it.ev)}
+                        style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: 6, cursor: "ns-resize", background: "rgba(255,255,255,0.25)" }}
+                      />
+                    )}
+                  </div>
+                );
+              })}
 
               {(dayTasks.get(ds) ?? []).slice(0, 3).map((t) => (
                 <div
@@ -332,19 +337,32 @@ interface LayoutItem {
   left: string;
   width: string;
 }
+
+/** 取事件在本列内的起止分钟；已是「按天片段」时直接用片段的分钟值 */
+function spanMinutes(ev: CalendarEvent): { startMin: number; endMin: number } {
+  const seg = ev as Partial<EventSegment>;
+  if (typeof seg.segStartMin === "number" && typeof seg.segEndMin === "number") {
+    return { startMin: seg.segStartMin, endMin: Math.max(seg.segStartMin + 1, seg.segEndMin) };
+  }
+  const s = parseDateTime(ev.start);
+  const e = parseDateTime(ev.end);
+  const startMin = s.getHours() * 60 + s.getMinutes();
+  const sameDay = e.getFullYear() === s.getFullYear() && e.getMonth() === s.getMonth() && e.getDate() === s.getDate();
+  // 兜底：未分段的跨天事件，结束时间落到次日 → 画到当天 24:00，避免高度被压成 15 分钟
+  const endMin = sameDay ? e.getHours() * 60 + e.getMinutes() : 1440;
+  return { startMin, endMin: Math.max(startMin + 15, endMin) };
+}
+
 export function layoutEvents(events: CalendarEvent[], hourH: number): LayoutItem[] {
   const sorted = [...events].sort((a, b) => {
-    const s1 = timeToMinutes(fmtTime(parseDateTime(a.start)));
-    const s2 = timeToMinutes(fmtTime(parseDateTime(b.start)));
-    return s1 - s2 || b.end.localeCompare(a.end);
+    const s1 = spanMinutes(a).startMin;
+    const s2 = spanMinutes(b).startMin;
+    return s1 - s2 || spanMinutes(b).endMin - spanMinutes(a).endMin;
   });
   const items: Array<{ ev: CalendarEvent; top: number; height: number; col: number }> = [];
   const colEnds: number[] = [];
   for (const ev of sorted) {
-    const s = parseDateTime(ev.start);
-    const e = parseDateTime(ev.end);
-    const startMin = s.getHours() * 60 + s.getMinutes();
-    const endMin = Math.max(startMin + 15, e.getHours() * 60 + e.getMinutes());
+    const { startMin, endMin } = spanMinutes(ev);
     let col = colEnds.findIndex((c) => c <= startMin);
     if (col < 0) col = colEnds.length;
     items.push({ ev, top: (startMin / 60) * hourH, height: Math.max(14, ((endMin - startMin) / 60) * hourH), col });

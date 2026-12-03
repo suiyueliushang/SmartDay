@@ -6,7 +6,7 @@ import React, { useMemo, useState } from "react";
 import { useStore } from "@/store/store";
 import { useUiStore } from "@/store/uiStore";
 import { useCalendarRange, eventColor, taskColor } from "./calendarData";
-import { parseDate, addMonths, startOfWeek, fmtDate, startOfMonth, addDays, todayStr, WEEKDAY_SHORT, parseDateTime, fmtTime, getWeekNumber } from "@/lib/date";
+import { parseDate, addMonths, startOfWeek, fmtDate, startOfMonth, addDays, todayStr, WEEKDAY_SHORT, parseDateTime, fmtTime, getWeekNumber, startOfDay } from "@/lib/date";
 import { getDayInfo } from "@/lib/holidays";
 import { collectDiaryDates } from "@/lib/diary";
 import { CalendarEvent, Task } from "@/types";
@@ -41,12 +41,23 @@ export function MonthView(props: { month: string; selected?: string; onDateDoubl
   }, [monthStart, gridStart, weekStart]);
   const cells = useMemo(() => Array.from({ length: weekCount * 7 }, (_, i) => addDays(gridStart, i)), [gridStart, weekCount]);
 
+  // 跨天事件要出现在它覆盖的每一天（而不是只出现在开始那天）
   const eventsByDay = useMemo(() => {
     const m = new Map<string, CalendarEvent[]>();
     for (const ev of expanded) {
-      const d = fmtDate(parseDateTime(ev.start));
-      if (!m.has(d)) m.set(d, []);
-      m.get(d)!.push(ev);
+      const s = parseDateTime(ev.start);
+      const e = parseDateTime(ev.end);
+      // 结束时刻若恰好是 00:00，说明那一天并没有占用 → 回退 1 分钟归属前一天
+      const last = new Date(Math.max(s.getTime(), e.getTime() - 60000));
+      let cur = startOfDay(s);
+      const endDay = startOfDay(last);
+      let guard = 0;
+      while (cur <= endDay && guard++ < 400) {
+        const ds = fmtDate(cur);
+        if (!m.has(ds)) m.set(ds, []);
+        m.get(ds)!.push(ev);
+        cur = addDays(cur, 1);
+      }
     }
     return m;
   }, [expanded]);
@@ -148,22 +159,27 @@ export function MonthView(props: { month: string; selected?: string; onDateDoubl
                 {badge && <span className={"cell-badge" + (badge === "班" ? " work" : " off")}>{badge}</span>}
                 <span className="cell-mark">{diaryDates.has(ds) && <span title="有日记">📝</span>}</span>
               </div>
-              {visible.map((ev) => (
-                <div
-                  key={ev.id}
-                  className="month-event"
-                  style={{ background: eventColor(ev, categories) }}
-                  draggable
-                  onDragStart={(e) => { setDragEventId(ev.id); e.dataTransfer.effectAllowed = "move"; }}
-                  onDragEnd={() => setDragEventId(null)}
-                  onClick={(e) => { e.stopPropagation(); openEvent(ev); }}
-                  onDoubleClick={(e) => e.stopPropagation()}
-                  onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setCtxEvent(ev); openMenu(e); }}
-                >
-                  {!ev.allDay && <span style={{ fontSize: 10 }}>{fmtTime(parseDateTime(ev.start))}</span>}
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{ev.title}</span>
-                </div>
-              ))}
+              {visible.map((ev) => {
+                const startsToday = fmtDate(parseDateTime(ev.start)) === ds;
+                return (
+                  <div
+                    key={ev.id}
+                    className="month-event"
+                    style={{ background: eventColor(ev, categories) }}
+                    draggable
+                    onDragStart={(e) => { setDragEventId(ev.id); e.dataTransfer.effectAllowed = "move"; }}
+                    onDragEnd={() => setDragEventId(null)}
+                    onClick={(e) => { e.stopPropagation(); openEvent(ev); }}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setCtxEvent(ev); openMenu(e); }}
+                  >
+                    {!ev.allDay && (startsToday
+                      ? <span style={{ fontSize: 10 }}>{fmtTime(parseDateTime(ev.start))}</span>
+                      : <span style={{ fontSize: 10 }} title="承接前一天">↳</span>)}
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{ev.title}</span>
+                  </div>
+                );
+              })}
               {dayTasks.map((t) => (
                 <div
                   key={t.id}
