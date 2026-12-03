@@ -1,12 +1,45 @@
 @echo off
 chcp 65001 >nul
 setlocal
-cd /d "%~dp0"
 title SmartDay Desktop
+
+rem ==========================================================
+rem  BASE_DIR : project root, i.e. the folder that contains
+rem  smartday-desktop and smartday-web.
+rem  Edit this line ONLY if the project moves.
+rem  No trailing backslash. Keep the quotes.
+rem ==========================================================
+set "BASE_DIR=C:\Users\liushang\OneDrive\Major\project\calendar-dsh"
+if "%BASE_DIR:~-1%"=="\" set "BASE_DIR=%BASE_DIR:~0,-1%"
+
+rem ---------- validate ----------
+if not exist "%BASE_DIR%\smartday-desktop\" (
+  echo.
+  echo [ERROR] Project not found at:
+  echo         %BASE_DIR%
+  echo.
+  echo Right-click this file - Edit, fix the BASE_DIR line,
+  echo save, then run again.
+  echo.
+  pause
+  exit /b 1
+)
+if not exist "%BASE_DIR%\smartday-web\" (
+  echo.
+  echo [ERROR] smartday-web not found under:
+  echo         %BASE_DIR%
+  echo.
+  pause
+  exit /b 1
+)
+
+cd /d "%BASE_DIR%"
 
 echo ==========================================
 echo   SmartDay Desktop - wallpaper calendar
 echo ==========================================
+echo.
+echo   Project : %BASE_DIR%
 echo.
 
 rem NOTE: keep this file ASCII-only (non-ASCII text breaks cmd parsing).
@@ -43,8 +76,8 @@ echo [2/4] desktop dependencies ready
 
 echo [3/4] mirroring app to local disk (incremental, first run may take a while) ...
 if not exist "%LOCALROOT%" mkdir "%LOCALROOT%"
-robocopy "%~dp0smartday-desktop" "%LOCALDESK%" /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 >nul
-robocopy "%~dp0smartday-web\dist" "%LOCALROOT%\smartday-web\dist" /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 >nul
+robocopy "%BASE_DIR%\smartday-desktop" "%LOCALDESK%" /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 >nul
+robocopy "%BASE_DIR%\smartday-web\dist" "%LOCALROOT%\smartday-web\dist" /MIR /NFL /NDL /NJH /NJS /NP /R:1 /W:1 >nul
 if not exist "%LOCALDESK%\node_modules\electron\dist\electron.exe" goto fail
 echo [3/4] mirror ready: %LOCALDESK%
 
