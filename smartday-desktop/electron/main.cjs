@@ -148,17 +148,52 @@ let lastFitRequest = null; // 最近一次自适应请求（自检/诊断）
 let lastZAction = null; // 最近一次层级调整动作（自检/诊断）
 let ignoreMouseState = null;
 let hoverTimer = null;
+let hoverSamples = []; // 最近若干次悬停判定采样（诊断用：定位 DIP / 物理像素错配）
 let interactiveUntil = 0; // 宽限期：离开区域后短暂保持可点击，避免拖动/点击中断
 const HOVER_INTERVAL = 60;
 const ZONE_INFLATE = 8; // 命中容差，提升小图标点击成功率
 const GRACE_MS = 400;
 
+// 记录「真正下发过的」状态：只看 ignoreMouseState 会被别处的直接调用绕过，
+// 造成标志与实际窗口状态不一致 → 鼠标落在按钮上却没反应（本次报告的现象）。
+let lastAppliedIgnore = null;
+
 function setIgnoreState(ignore) {
   if (!wallpaperWin || wallpaperWin.isDestroyed()) return;
-  if (ignoreMouseState === ignore) return;
+  if (ignoreMouseState === ignore && lastAppliedIgnore === ignore) return;
   ignoreMouseState = ignore;
+  lastAppliedIgnore = ignore;
   if (ignore) wallpaperWin.setIgnoreMouseEvents(true, { forward: true });
   else wallpaperWin.setIgnoreMouseEvents(false);
+}
+
+/** 强制下发一次鼠标穿透状态，绕开短路判断（用于模式切换等关键节点） */
+function forceIgnoreState(ignore) {
+  ignoreMouseState = null;
+  lastAppliedIgnore = null;
+  setIgnoreState(ignore);
+}
+
+/**
+ * 光标坐标归一化。
+ * 个别 Windows + 缩放组合下 screen.getCursorScreenPoint() 会返回物理像素，
+ * 而窗口 bounds / 上报区域都是 DIP —— 直接比较就会永远不匹配，
+ * 表现正是「鼠标压在图标上却点不动」。超出所有显示器 DIP 范围时按缩放比换算回来。
+ */
+function normCursor(pt) {
+  try {
+    const d = screen.getPrimaryDisplay();
+    const sf = d.scaleFactor || 1;
+    if (sf === 1) return pt;
+    const farX = screen.getAllDisplays().reduce((m, x) => Math.max(m, x.bounds.x + x.bounds.width), 0);
+    const farY = screen.getAllDisplays().reduce((m, x) => Math.max(m, x.bounds.y + x.bounds.height), 0);
+    if (pt.x > farX + 2 || pt.y > farY + 2) {
+      return { x: Math.round(pt.x / sf), y: Math.round(pt.y / sf) };
+    }
+    return pt;
+  } catch {
+    return pt;
+  }
 }
 
 function pointInZones(px, py, bounds) {
@@ -179,12 +214,21 @@ function startHoverWatch() {
     if (store.read().editMode) return;
     let pt;
     try {
-      pt = screen.getCursorScreenPoint();
+      pt = normCursor(screen.getCursorScreenPoint());
     } catch {
       return;
     }
     const bounds = wallpaperWin.getBounds();
     const inside = pointInZones(pt.x, pt.y, bounds);
+    hoverSamples.push({
+      cursor: { x: pt.x, y: pt.y },
+      bounds: { x: bounds.x, y: bounds.y },
+      zones: interactiveZones.length,
+      inside,
+      ignore: ignoreMouseState !== false,
+      scale: screen.getPrimaryDisplay().scaleFactor,
+    });
+    if (hoverSamples.length > 20) hoverSamples.shift();
     if (inside) interactiveUntil = Date.now() + GRACE_MS;
     const keepInteractive = inside || Date.now() < interactiveUntil;
     setIgnoreState(!keepInteractive);
@@ -264,8 +308,14 @@ function applyEditMode(edit, opts = {}) {
   const win = wallpaperWin;
   if (edit) {
     stopHoverWatch();
-    ignoreMouseState = null;
-    win.setIgnoreMouseEvents(false);
+    // 之前只在创建窗口时设过 setFocusable(false)，解锁后从未恢复 →
+    // 窗口永远不可激活，部分系统上点击/输入会被吞。这里显式来回切换。
+    try {
+      win.setFocusable(true);
+    } catch {
+      /* 忽略 */
+    }
+    forceIgnoreState(false);
     win.setAlwaysOnTop(true, 'floating');
     win.setSkipTaskbar(true);
     win.setResizable(true);
@@ -279,8 +329,12 @@ function applyEditMode(edit, opts = {}) {
     win.setResizable(false);
     win.setSkipTaskbar(true);
     win.showInactive();
-    ignoreMouseState = null;
-    setIgnoreState(true);
+    try {
+      win.setFocusable(false);
+    } catch {
+      /* 忽略 */
+    }
+    forceIgnoreState(true);
     interactiveUntil = 0;
     startHoverWatch();
     // 需求：点 🔒 锁定后，日历要**立刻沉到最底层**（像真正的壁纸），
@@ -347,10 +401,9 @@ function createWallpaperWindow() {
   wallpaperWin.setMinimumSize(MIN_W, MIN_H);
   if (cfg.editMode) {
     wallpaperWin.setAlwaysOnTop(true, 'floating');
-    ignoreMouseState = null;
+    forceIgnoreState(false);
   } else {
-    ignoreMouseState = null;
-    setIgnoreState(true);
+    forceIgnoreState(true);
     wallpaperWin.setFocusable(false);
   }
   wallpaperWin.on('moved', () => {
@@ -470,9 +523,10 @@ function registerIpc() {
   });
   ipcMain.on('desktop:quit', () => { isQuitting = true; app.quit(); });
   ipcMain.on('desktop:ignore-mouse', (_e, ignore) => {
-    // 桌面模式下由主进程按光标位置统一裁决，这里仅在编辑模式接受请求
+    // 桌面模式下由主进程按光标位置统一裁决，这里仅在编辑模式接受请求。
+    // 走 setIgnoreState 而不是直接调 API，保证「标志」与「真实窗口状态」始终同步。
     if (!wallpaperWin) return;
-    if (store.read().editMode) wallpaperWin.setIgnoreMouseEvents(!!ignore, { forward: true });
+    if (store.read().editMode) setIgnoreState(!!ignore);
   });
   // 渲染进程上报可点击区域（桌面模式下仅这些区域接收鼠标）
   ipcMain.on('desktop:zones', (_e, zones) => {
@@ -568,6 +622,7 @@ function registerIpc() {
       visible: wallpaperWin ? wallpaperWin.isVisible() : false,
       lastFitRequest,
       lastZAction,
+      hoverSamples: hoverSamples.slice(-8),
     };
   });
   // 自检：用指定屏幕坐标执行一次与轮询完全相同的命中判定
@@ -575,7 +630,8 @@ function registerIpc() {
     if (!wallpaperWin) return { ok: false };
     if (!pt || typeof pt.x !== 'number') return { ok: false };
     const bounds = wallpaperWin.getBounds();
-    const inside = pointInZones(pt.x, pt.y, bounds);
+    const p = normCursor(pt);
+    const inside = pointInZones(p.x, p.y, bounds);
     if (inside) interactiveUntil = Date.now() + GRACE_MS;
     const keepInteractive = inside || Date.now() < interactiveUntil;
     setIgnoreState(!keepInteractive);
@@ -1130,7 +1186,9 @@ async function runSmoke() {
     'window.desktopAPI.debugState().then(function(s){return {zones:s.zones.length, z:s.lastZAction, visible:s.visible, edit:s.editMode};})'
   );
   const st8 = results.m8State;
-  results.lockedOnlyLockClickable = !!st8 && st8.zones === 1;
+  // 锁定态只允许「解锁入口」一带可交互：锁按钮 + 右上角按钮组（兜底命中区），
+  // 因此区域数应为 1~2；大于 2 说明整块日历都变成可点了（会挡住桌面图标）。
+  results.lockedOnlyLockClickable = !!st8 && st8.zones >= 1 && st8.zones <= 2;
   // 需求：锁定后立即沉到最底层（z === 'bottom'），且窗口仍可见、仍处桌面模式
   results.lockSendsToBottom = !!st8 && st8.z === 'bottom' && st8.visible === true && st8.edit === false;
 
@@ -1329,6 +1387,9 @@ async function runLockDiagnostics() {
   await sleep(600);
   const s1 = await readState();
   report.startup.onHoverIgnore = s1.ignoreMouse;
+  report.startup.cursorReported = s1.cursor;
+  report.startup.zonesNow = s1.zones;
+  report.startup.hoverSamples = s1.hoverSamples;
   await clickCursor();
   await sleep(900);
   const s2 = await readState();

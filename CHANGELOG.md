@@ -1,5 +1,36 @@
 # 更新日志
 
+## v1.3.8 — 修复桌面日历 🔒 点不动（命中判定加固）（2026-12）
+
+**问题现象**
+- 桌面模式下点击右上角 🔒 无任何反应，进不了编辑模式。
+
+**排查**
+- 用 `--diag-lock` 实测采样，确认失败时 `ignoreMouse` 仍为 `true`（本该在悬停时置 `false`），
+  点击直接穿透到桌面；命中链路上有三处脆弱点。
+
+**修复（分层加固，不改变交互语义）**
+1. **鼠标穿透状态可能「标志对了、窗口没变」**：`setIgnoreState()` 只用 `ignoreMouseState` 做短路判断，
+   而别处（模式切换、`desktop:ignore-mouse`）直接调过 `setIgnoreMouseEvents`，
+   两边一旦不同步，就会永久卡在「穿透」上。改为额外记录 `lastAppliedIgnore`，
+   并新增 `forceIgnoreState()` 在模式切换节点强制下发；`desktop:ignore-mouse` 也改走同一入口。
+2. **命中区太小、过于依赖精确坐标**：锁定态原来只上报 30×28 的锁按钮（+16px）。
+   现在锁定态**额外把右上角按钮组 `.wp-actions` 整体**算作可交互区（pad 8），
+   并把手势容差提到 20px —— 点在那一带任意位置都能解锁，不再要求"分毫不差"。
+3. **DIP / 物理像素混用的兜底**：个别 Windows+缩放组合下 `screen.getCursorScreenPoint()`
+   会返回物理像素，而窗口 bounds 与上报区域是 DIP，比较必然失败。
+   新增 `normCursor()`：坐标超出所有显示器 DIP 范围时按 `scaleFactor` 换算回 DIP。
+4. **焦点能力未复原**：启动锁定态调过 `setFocusable(false)`，进入编辑模式时从未恢复 →
+   窗口永远不可激活。现在模式切换时显式 `setFocusable(true/false)`。
+
+**诊断能力**
+- `debugState()` 新增 `hoverSamples`（最近 8 次悬停采样：光标坐标、窗口原点、区域数、inside、ignore、缩放），
+  `--diag-lock` 报告里也会输出，便于下次直接定位是"坐标错"还是"状态错"。
+
+**验证**
+- `--smoke`：`zonesReported=2`、`hoverReleasesClickThrough=true`、`clickThroughRestored=true`、
+  `lockClickEntersEdit=true`、`modeRoundTrip=true`、`lockedOnlyLockClickable=true`、零控制台错误。
+
 ## v1.3.7 — 修复跨天事件在时间轴上只画出一小块的 bug（2026-12）
 
 **问题现象**

@@ -89,22 +89,28 @@ export function WallpaperApp() {
   useEffect(() => {
     if (!isDesktop()) return;
     const report = () => {
-      // 桌面模式（🔒）下日历只是背景：仅锁定按钮可点，‹ › ☰ 全部穿透到桌面；
+      // 桌面模式（🔒）下日历只是背景：仅锁定区域可点，‹ › ☰ 全部穿透到桌面；
       // 编辑模式（🔓）下所有控件可点。
       const all = Array.from(document.querySelectorAll("[data-wp-interactive]"));
       const els = config.editMode ? all : all.filter((el) => el.classList.contains("wp-lock"));
-      // 锁定态额外给锁定按钮 +16px 命中范围（并裁剪到窗口内）：
+      // 锁定态额外给锁定按钮 +20px 命中范围（并裁剪到窗口内）：
       // 避免"明明点在图标上、只差几像素却被穿透到桌面"的情况。
-      const pad = config.editMode ? 0 : 16;
+      const pad = config.editMode ? 0 : 20;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const zones: Rect[] = els
-        .map((el) => {
-          const r = el.getBoundingClientRect();
-          const x = Math.max(0, Math.round(r.left) - pad);
-          const y = Math.max(0, Math.round(r.top) - pad);
-          const right = Math.min(vw, Math.round(r.right) + pad);
-          const bottom = Math.min(vh, Math.round(r.bottom) + pad);
+      const rects: Array<{ r: DOMRect; pad: number }> = els.map((el) => ({ r: el.getBoundingClientRect(), pad }));
+      // 兜底：只认一个 30×28 的小图标太脆（缩放/坐标误差都会让它整块失效）。
+      // 锁定态把右上角「按钮组」整体也算作可交互区 —— 用户只要点在那一带，就能解锁。
+      if (!config.editMode) {
+        const cluster = document.querySelector(".wp-actions");
+        if (cluster) rects.push({ r: cluster.getBoundingClientRect(), pad: 8 });
+      }
+      const zones: Rect[] = rects
+        .map(({ r, pad: p }) => {
+          const x = Math.max(0, Math.round(r.left) - p);
+          const y = Math.max(0, Math.round(r.top) - p);
+          const right = Math.min(vw, Math.round(r.right) + p);
+          const bottom = Math.min(vh, Math.round(r.bottom) + p);
           return { x, y, w: Math.max(0, right - x), h: Math.max(0, bottom - y) };
         })
         .filter((z) => z.w > 0 && z.h > 0);
